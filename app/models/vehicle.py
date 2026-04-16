@@ -12,8 +12,7 @@ class Vehicle(BaseModel):
     __tablename__ = "vehicles"
 
     # Llave foránea hacia el perfil del conductor (Relación Muchos a 1)
-    driver_id = Column(Uuid, ForeignKey("drivers.user_id", ondelete="CASCADE"), nullable=False, index=True)
-    
+    driver_id = Column(Uuid, ForeignKey("drivers.id", ondelete="CASCADE"), nullable=False, index=True)    
     placa = Column(String(20), nullable=False, index=True)
     marca = Column(String(50), nullable=False)
     modelo = Column(String(50), nullable=False)
@@ -23,7 +22,7 @@ class Vehicle(BaseModel):
 
     # Relaciones
     driver = relationship("Driver", back_populates="vehicles")
-    
+    service_requests = relationship("ServiceRequest", back_populates="vehicle")
     # Aquí en el futuro conectaremos los Service Requests:
     # service_requests = relationship("ServiceRequest", back_populates="vehicle")
 

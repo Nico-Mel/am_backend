@@ -8,6 +8,12 @@ from contextlib import asynccontextmanager
 
 from app.core.config import get_settings
 from app.routers import auth
+from app.routers import profiles
+from app.routers import vehicles
+from app.routers import service_request
+from app.routers import services
+from app.routers import offers
+from app.routers import satellites
 
 settings = get_settings()
 
@@ -41,7 +47,12 @@ app.add_middleware(
 
 # Incluir routers
 app.include_router(auth.router)
-
+app.include_router(profiles.router)  
+app.include_router(vehicles.router)
+app.include_router(service_request.router)
+app.include_router(services.router)
+app.include_router(offers.router)
+app.include_router(satellites.router)
 
 # Endpoint raíz
 @app.get("/")

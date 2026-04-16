@@ -8,6 +8,9 @@ from app.models.base import Base
 from app.models.user import User
 from app.models.profiles import Driver, Mechanic, Workshop
 from app.models.vehicle import Vehicle
+from app.models.service_request import ServiceRequest, ServiceOffer
+from app.models.services import Specialty, ServiceCategory
+from app.models.satelites import Payment, Rating, WorkshopAlert
 from app.core.config import get_settings
 
 config = context.config

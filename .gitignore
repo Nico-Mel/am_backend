@@ -1,8 +1,26 @@
+# Entorno virtual
+venv/
 env/
+
+# Archivos compilados de Python
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
-.DS_Store
-.env
+
+# Archivos de configuración locales
 *.env
+.env.*
+.env
+# Archivos de logs
+*.log
+
+# Archivos de base de datos locales
+*.sqlite3
+
+# Configuración de IDE
+.vscode/
+.idea/
+
+# Archivos temporales
+.DS_Store
