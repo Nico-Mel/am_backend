@@ -7,6 +7,13 @@ from typing import Optional, List
 from uuid import UUID
 from datetime import datetime  # <- IMPORTANTE para arreglar el error de fechas
 
+from enum import Enum
+
+class RoleName(str, Enum):
+    driver = "driver"
+    mechanic = "mechanic"
+    manager = "manager"
+    admin = "admin"
 
 class PermissionResponse(BaseModel):
     """Permiso serializado para responses."""
@@ -34,8 +41,8 @@ class UserCreate(BaseModel):
     nombre: str = Field(min_length=1, max_length=255)
     telefono: Optional[str] = Field(None, max_length=20)
     foto_url: Optional[str] = None  # <- Añadido
-    role_nombre: str = Field(default="driver")  # <- Cambiado a "driver" para hacer match con tu BD
-    
+    role_nombre: RoleName = Field(default=RoleName.driver)    
+
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
@@ -43,7 +50,6 @@ class UserCreate(BaseModel):
                 "password": "password123456",
                 "nombre": "Juan Perez",
                 "telefono": "+59176588249",
-                "foto_url": "https://miaws.com/foto.jpg",
                 "role_nombre": "driver",
             }
         }

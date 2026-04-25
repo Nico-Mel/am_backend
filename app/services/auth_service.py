@@ -79,8 +79,16 @@ async def create_user(
     
     try:
         db.add(user)
+        await db.flush() # Usamos flush en vez de commit para obtener el user.id pero mantener la transacción abierta
+                
+        # EL TRUCO MÁGICO: Si es driver, le creamos el perfil vacío de una vez
+        if role_nombre == "driver":
+            from app.models.profiles import Driver
+            perfil_vacio = Driver(user_id=user.id) # ci y nit quedarán en null por defecto
+            db.add(perfil_vacio)
+                    
         await db.commit()
-        
+                
         # SOLUCIÓN MISSING GREENLET: En lugar de usar db.refresh(user), 
         # buscamos el usuario completo incluyendo su rol para retornarlo.
         stmt = select(User).options(joinedload(User.role)).where(User.id == user.id)

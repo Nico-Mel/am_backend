@@ -5,12 +5,16 @@ Endpoints para la creación y consulta de perfiles.
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Annotated
+from sqlalchemy import select
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, require_role
 from app.models.user import User
 from app.schemas.profiles import DriverCreate, DriverResponse, MechanicCreate, MechanicResponse, WorkshopCreate, WorkshopResponse
+from app.schemas.profiles import DriverUpdate, MechanicUpdate, WorkshopUpdate
 from app.services import profile_service
+from app.services.auth_service import create_user
+from app.models.profiles import Workshop, Mechanic, Driver
 
 router = APIRouter(prefix="/profiles", tags=["Perfiles"])
 
@@ -35,11 +39,121 @@ async def create_mechanic_profile(
     return await profile_service.create_mechanic(db, current_user.id, data)
 
 @router.post("/workshop", response_model=WorkshopResponse, status_code=status.HTTP_201_CREATED)
-async def create_workshop_profile(
+async def register_workshop_and_manager(
     data: WorkshopCreate,
-    current_user: Annotated[User, Depends(get_current_user)],
-    _: Annotated[None, Depends(require_role(["manager", "admin"]))],
     db: Annotated[AsyncSession, Depends(get_db)]
 ):
-    """Crea el perfil de taller para el administrador del taller."""
-    return await profile_service.create_workshop(db, current_user.id, data)
+    """
+    Ruta pública: Registra un nuevo Taller y crea automáticamente 
+    la cuenta de usuario (Manager) asociada.
+    """
+    # 1. Creamos al usuario con el rol de manager
+    nuevo_usuario = await create_user(
+        db=db,
+        email=data.email,
+        password=data.password,
+        nombre=data.nombre_manager,
+        role_nombre="manager"
+    )
+
+    # 2. Le creamos el perfil del Taller usando su nuevo ID
+    nuevo_taller = Workshop(
+        user_id=nuevo_usuario.id,
+        nombre_taller=data.nombre_taller,
+        direccion=data.direccion,
+        latitud=data.latitud,
+        longitud=data.longitud,
+        hora_apertura=data.hora_apertura,
+        hora_cierre=data.hora_cierre,
+        qr_pago_url=data.qr_pago_url
+    )
+    
+    db.add(nuevo_taller)
+    await db.commit()
+    await db.refresh(nuevo_taller)
+    
+    return nuevo_taller
+
+@router.patch("/driver/me", response_model=DriverResponse)
+async def update_driver_profile(
+    data: DriverUpdate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    _: Annotated[None, Depends(require_role(["driver"]))],
+    db: Annotated[AsyncSession, Depends(get_db)]
+):
+    """Actualiza los datos del conductor y de su cuenta de usuario."""
+    # 1. Actualizar User
+    update_data = data.model_dump(exclude_unset=True)
+    if "nombre" in update_data: current_user.nombre = update_data["nombre"]
+    if "telefono" in update_data: current_user.telefono = update_data["telefono"]
+    if "foto_url" in update_data: current_user.foto_url = update_data["foto_url"]
+
+    # 2. Actualizar Driver
+    stmt = select(Driver).where(Driver.user_id == current_user.id)
+    perfil = (await db.execute(stmt)).scalar_one_or_none()
+    
+    if not perfil:
+        raise HTTPException(status_code=404, detail="Perfil no encontrado.")
+
+    if "ci" in update_data: perfil.ci = update_data["ci"]
+    if "nit" in update_data: perfil.nit = update_data["nit"]
+
+    await db.commit()
+    await db.refresh(perfil)
+    return perfil
+
+# --- PATCH MECHANIC ---
+@router.patch("/mechanic/me", response_model=MechanicResponse)
+async def update_mechanic_profile(
+    data: MechanicUpdate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    _: Annotated[None, Depends(require_role(["mechanic"]))],
+    db: Annotated[AsyncSession, Depends(get_db)]
+):
+    """Actualiza los datos del mecánico y de su cuenta de usuario."""
+    update_data = data.model_dump(exclude_unset=True)
+    if "nombre" in update_data: current_user.nombre = update_data["nombre"]
+    if "telefono" in update_data: current_user.telefono = update_data["telefono"]
+    if "foto_url" in update_data: current_user.foto_url = update_data["foto_url"]
+
+    stmt = select(Mechanic).where(Mechanic.user_id == current_user.id)
+    perfil = (await db.execute(stmt)).scalar_one_or_none()
+    
+    if not perfil:
+        raise HTTPException(status_code=404, detail="Perfil no encontrado.")
+
+    if "ci" in update_data: perfil.ci = update_data["ci"]
+    if "is_disponible" in update_data: perfil.is_disponible = update_data["is_disponible"]
+
+    await db.commit()
+    await db.refresh(perfil)
+    return perfil
+
+# --- PATCH WORKSHOP ---
+@router.patch("/workshop/me", response_model=WorkshopResponse)
+async def update_workshop_profile(
+    data: WorkshopUpdate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    _: Annotated[None, Depends(require_role(["manager"]))],
+    db: Annotated[AsyncSession, Depends(get_db)]
+):
+    """Actualiza los datos del taller y de la cuenta del manager."""
+    update_data = data.model_dump(exclude_unset=True)
+    if "nombre" in update_data: current_user.nombre = update_data["nombre"]
+    if "telefono" in update_data: current_user.telefono = update_data["telefono"]
+    if "foto_url" in update_data: current_user.foto_url = update_data["foto_url"]
+
+    stmt = select(Workshop).where(Workshop.user_id == current_user.id)
+    perfil = (await db.execute(stmt)).scalar_one_or_none()
+    
+    if not perfil:
+        raise HTTPException(status_code=404, detail="Perfil no encontrado.")
+
+    # Actualizar campos específicos del taller
+    for campo in ["nombre_taller", "direccion", "latitud", "longitud", "hora_apertura", "hora_cierre", "qr_pago_url"]:
+        if campo in update_data:
+            setattr(perfil, campo, update_data[campo])
+
+    await db.commit()
+    await db.refresh(perfil)
+    return perfil

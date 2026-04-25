@@ -61,15 +61,37 @@ async def get_my_requests(
 @router.get("/pending", response_model=List[ServiceRequestResponse])
 async def get_pending_requests(
     current_user: Annotated[User, Depends(get_current_user)],
-    _: Annotated[None, Depends(require_role(["mechanic", "admin"]))],
+    _: Annotated[None, Depends(require_role(["mechanic", "manager", "admin"]))],
     db: Annotated[AsyncSession, Depends(get_db)]
 ):
     """
     Obtiene todas las solicitudes en estado 'pendiente'. 
-    Solo los mecánicos (o admins) pueden ver la bolsa de trabajo disponible.
+    Solo los mecánicos y jefes de taller (o admins) pueden ver la bolsa de trabajo disponible.
     """
     return await request_service.get_pending_requests(db)
 
+@router.get("/assigned", response_model=List[ServiceRequestResponse])
+async def get_assigned_requests(
+    current_user: Annotated[User, Depends(get_current_user)],
+    _: Annotated[None, Depends(require_role(["mechanic"]))],
+    db: Annotated[AsyncSession, Depends(get_db)]
+):
+    """
+    Ruta exclusiva para el Mecánico. 
+    Devuelve las solicitudes de auxilio donde él ha sido asignado para trabajar.
+    """
+    # 1. Obtenemos el perfil de mecánico del usuario actual
+    stmt_mech = select(Mechanic).where(Mechanic.user_id == current_user.id)
+    mechanic_db = (await db.execute(stmt_mech)).scalar_one_or_none()
+    
+    if not mechanic_db:
+        raise HTTPException(status_code=404, detail="Perfil de mecánico no encontrado.")
+
+    # 2. Buscamos los auxilios donde el mechanic_id coincida con él
+    stmt = select(ServiceRequest).where(ServiceRequest.mechanic_id == mechanic_db.id)
+    result = await db.execute(stmt)
+    
+    return result.scalars().all()
 
 @router.patch("/{request_id}", response_model=ServiceRequestResponse)
 async def update_request(
