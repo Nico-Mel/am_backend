@@ -1,5 +1,5 @@
 from pydantic import BaseModel, ConfigDict, Field, EmailStr
-from typing import Optional
+from typing import Optional, List
 from uuid import UUID
 from datetime import time
 
@@ -45,6 +45,7 @@ class MechanicResponse(BaseModel):
     comp_works: int
     is_disponible: bool
     workshop_id: Optional[UUID] = None # Agregado por la relación que hicimos
+    specialties: List = Field(default_factory=list, description="Especialidades del mecánico")
     model_config = ConfigDict(from_attributes=True)
 
 

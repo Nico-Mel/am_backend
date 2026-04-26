@@ -29,9 +29,11 @@ class ServiceCategory(BaseModel):
     costo_estm_min = Column(Float, nullable=True)
     costo_estm_max = Column(Float, nullable=True)
     is_active = Column(Boolean, default=True)
+    specialty_id = Column(Uuid, ForeignKey("especialties.id"), nullable=True)
 
     # Relaciones
     service_requests = relationship("ServiceRequest", back_populates="category")
+    specialty = relationship("Specialty", back_populates="service_categories")
 
     def __repr__(self) -> str:
         return f"<ServiceCategory {self.nombre}>"
@@ -51,5 +53,7 @@ class Specialty(BaseModel):
     mechanics = relationship("Mechanic", secondary=mechanic_skills, back_populates="specialties")
     workshops = relationship("Workshop", secondary=workshop_services, back_populates="specialties")
 
+    # Relación One-to-Many con ServiceCategory
+    service_categories = relationship("ServiceCategory", back_populates="specialty")
     def __repr__(self) -> str:
         return f"<Specialty {self.nombre}>"

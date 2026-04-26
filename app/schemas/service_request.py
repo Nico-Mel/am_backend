@@ -37,6 +37,7 @@ class ServiceRequestUpdate(BaseModel):
     cuando la IA procesa la foto, o cuando se define el costo).
     Todo es opcional porque depende del momento del flujo.
     """
+    
     estado: Optional[str] = Field(None, description="Ej: pendiente, asignado, en_curso, completado, cancelado")
     mechanic_id: Optional[UUID] = None
     category_id: Optional[UUID] = None

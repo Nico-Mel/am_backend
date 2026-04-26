@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     AWS_COGNITO_USER_POOL_ID: str = ""  # Para futuro (opcional, usar JWT propios por ahora)
     
     # === IA Y EXTERNA APIS ===
-    GOOGLE_VISION_API_KEY: str = ""  # Para reconocimiento de daños en vehículos
+    GEMINI_API_KEY: str = ""  # Para reconocimiento de daños en vehículos
     OPENAI_API_KEY: str = ""  # Para Whisper (transcripción de audio)
     
     # === REDIS (WebSockets y caché en producción) ===

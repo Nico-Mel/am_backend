@@ -1,7 +1,6 @@
 """
 Lógica de negocio asíncrona para la gestión de Solicitudes de Auxilio (Service Request).
 """
-
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.exc import IntegrityError
@@ -93,13 +92,13 @@ async def update_service_request(
     for key, value in update_data.items():
         setattr(db_request, key, value)
         
-        # Logica especial: si el estado cambia a 'asignado', guardamos la fecha
+# Logica especial: si el estado cambia a 'asignado', guardamos la fecha
         if key == "estado" and value == "asignado" and db_request.acc_date is None:
-            db_request.acc_date = datetime.now(timezone.utc)
-        # Logica especial: si el estado cambia a 'completado', guardamos la fecha
-        elif key == "estado" and value == "completado" and db_request.comp_date is None:
-             db_request.comp_date = datetime.now(timezone.utc)
-
+            db_request.acc_date = datetime.now(timezone.utc).replace(tzinfo=None) # <--- AQUÍ
+            
+        # Logica especial: el mecánico dice "Ya terminé", pasa a 'por_pagar' (o completado)
+        elif key == "estado" and value in ["completado", "por_pagar"] and db_request.comp_date is None:
+             db_request.comp_date = datetime.now(timezone.utc).replace(tzinfo=None) # <--- Y AQUÍ
     try:
         await db.commit()
         await db.refresh(db_request)

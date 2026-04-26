@@ -16,6 +16,8 @@ from app.routers import offers
 from app.routers import satellites
 from app.routers import admin
 from app.routers import workshop
+from app.routers import dev
+from app.routers import reports
 
 from app.models.user import Role
 from app.core.database import async_sessionmaker
@@ -30,18 +32,6 @@ async def lifespan(app: FastAPI):
     print(f"✓ {settings.APP_NAME} v{settings.APP_VERSION} started")
     print(f"✓ Environment: {settings.APP_ENV}")
     print(f"✓ Database: {settings.database_url_async}")
-    
-    # --- LA MAGIA DEL SEEDER (Versión a prueba de balas) ---
-    async for db in get_db():
-        roles_necesarios = ["admin", "manager", "mechanic", "driver"]
-        for nombre in roles_necesarios:
-            result = await db.execute(select(Role).where(Role.nombre == nombre))
-            if not result.scalar_one_or_none():
-                db.add(Role(nombre=nombre, descripcion=f"Rol de {nombre}"))
-        await db.commit()
-        print("✓ Roles verificados y sembrados en la BD.")
-        break # Salimos del loop apenas termine
-    # -------------------------------------------------------
     
     yield
     print("✓ Server shutdown")
@@ -74,6 +64,9 @@ app.include_router(offers.router)
 app.include_router(satellites.router)
 app.include_router(admin.router)
 app.include_router(workshop.router)
+app.include_router(dev.router, prefix="/dev", tags=["🛠️ Herramientas de Desarrollo"])
+app.include_router(reports.router)
+
 # Endpoint raíz
 @app.get("/")
 async def root():
