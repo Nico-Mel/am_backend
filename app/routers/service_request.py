@@ -24,6 +24,7 @@ from app.models.profiles import Mechanic, Workshop
 from app.models.vehicle import Vehicle
 from app.services import service_request as request_service
 from app.services.profile_service import get_driver_by_user
+from app.utils.S3 import upload_file_to_s3
 
 from app.services.ai_service import analizar_danio_vehiculo
 
@@ -52,13 +53,23 @@ async def create_service_request(
         raise HTTPException(status_code=400, detail="Auto no registrado.")
 
     # 2. Asignar datos para la IA
+# 2. Asignar datos para la IA
     texto_para_ia = None
     foto_url_final = None
 
     if file:
-        # ¡Usamos variables directas, NADA de "data."!
-        foto_url_final = "https://uno-2026-bucket.s3.us-east-2.amazonaws.com/si2/pedidos/foto_flutter.jpg"
+        # ¡AQUÍ ESTABA EL ERROR! 
+        # Llamamos a tu función real para subir el archivo a S3
+        from app.core.config import get_settings
+        settings = get_settings()
+        
+        url_aws = upload_file_to_s3(file, settings.AWS_S3_BUCKET_NAME)
+        if not url_aws:
+            raise HTTPException(status_code=500, detail="Falló la subida a AWS")
+            
+        foto_url_final = url_aws
         texto_para_ia = foto_url_final
+        
     elif descripcion_text:
         texto_para_ia = descripcion_text
 
@@ -297,14 +308,14 @@ async def update_request(
         "costo_final": req.costo_final
     }
 
+
 @router.get("/{request_id}/matches", response_model=list)
 async def get_matching_mechanics_for_request(
     request_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)]
 ):
-    # 1. Obtenemos la solicitud CON su categoría para saber la especialidad
-    # Asegúrate de importar Specialty en tu archivo de rutas si no lo tienes
+    # 1. Obtenemos la solicitud para saber la especialidad que necesitamos
     from app.models.services import Specialty 
     
     stmt_req = select(ServiceRequest).options(joinedload(ServiceRequest.category)).where(ServiceRequest.id == request_id)
@@ -313,13 +324,21 @@ async def get_matching_mechanics_for_request(
     if not request_db or not request_db.category_id:
         raise HTTPException(status_code=400, detail="La solicitud no existe o no tiene categoría.")
 
-    # 2. Buscamos mecánicos filtrando por la especialidad exacta
+    # 2. ¡NUEVO! Obtenemos el taller del manager que está haciendo la petición
+    stmt_taller = select(Workshop).where(Workshop.user_id == current_user.id)
+    taller_manager = (await db.execute(stmt_taller)).scalar_one_or_none()
+    
+    if not taller_manager:
+        raise HTTPException(status_code=403, detail="Debes ser manager de un taller para buscar mecánicos.")
+
+    # 3. Buscamos mecánicos filtrando por especialidad Y por el taller
     stmt = (
         select(Mechanic)
         .join(Mechanic.specialties)
         .options(joinedload(Mechanic.user))
         .where(Mechanic.is_disponible == True)
-        .where(Specialty.id == request_db.category.specialty_id) # <--- EL FILTRO MÁGICO
+        .where(Mechanic.workshop_id == taller_manager.id) # <--- EL FILTRO MÁGICO DEL TALLER
+        .where(Specialty.id == request_db.category.specialty_id) # <--- EL FILTRO MÁGICO DE ESPECIALIDAD
     )
     result = await db.execute(stmt)
     

@@ -2,8 +2,18 @@ import json
 import requests
 import base64
 from app.core.config import get_settings
+import boto3
+from io import BytesIO
 
 settings = get_settings()
+
+s3_client = boto3.client(
+    's3',
+    aws_access_key_id=settings.AWS_ACCESS_KEY_ID,
+    aws_secret_access_key=settings.AWS_SECRET_ACCESS_KEY,
+    region_name='us-east-2'
+)
+
 
 def analizar_danio_vehiculo(image_url: str) -> dict:
     """
@@ -33,11 +43,18 @@ def analizar_danio_vehiculo(image_url: str) -> dict:
     """
     
     try:
-        # Si mandan un link de AWS (o cualquier link http), descargamos la foto para la IA
         if image_url and image_url.startswith("http"):
-            respuesta_imagen = requests.get(image_url)
-            respuesta_imagen.raise_for_status()
-            imagen_base64 = base64.b64encode(respuesta_imagen.content).decode('utf-8')
+            # En lugar de split manual, vamos a ser más robustos:
+            # Esto quita todo lo que está antes del nombre del bucket y la carpeta
+            from urllib.parse import urlparse
+            path = urlparse(image_url).path # Esto devuelve "/si2/pedidos/archivo.jpg"
+            object_key = path.lstrip('/')   # Esto quita la primera barra: "si2/pedidos/archivo.jpg"
+            
+            # Ahora sí, S3 lo va a encontrar sin chistar
+            response_s3 = s3_client.get_object(Bucket=settings.AWS_S3_BUCKET_NAME, Key=object_key)
+            imagen_bytes = response_s3['Body'].read()
+            
+            imagen_base64 = base64.b64encode(imagen_bytes).decode('utf-8')
             
             payload = {
                 "contents": [{
