@@ -17,5 +17,8 @@ class OfferResponse(BaseModel):
     tiempo_llegada_minutos: Optional[int] = None
     estado: str
     created_at: datetime
+    mechanic_nombre: str = "Mecánico"
+    mechanic_avg_rating: float = 0.0
     
-    model_config = ConfigDict(from_attributes=True)
+class Config:
+        from_attributes = True

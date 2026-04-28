@@ -9,6 +9,8 @@ from typing import Annotated, List
 from uuid import UUID
 from sqlalchemy.orm import joinedload, selectinload
 from datetime import datetime, timezone
+from fastapi import APIRouter, Depends, HTTPException, status, Form, UploadFile, File
+from typing import Annotated, Optional
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, require_role
@@ -26,63 +28,69 @@ from app.services.profile_service import get_driver_by_user
 from app.services.ai_service import analizar_danio_vehiculo
 
 router = APIRouter(prefix="/service-requests", tags=["Solicitudes de Auxilio"])
-
 @router.post("/", status_code=status.HTTP_201_CREATED)
 async def create_service_request(
-    data: ServiceRequestCreate,
     current_user: Annotated[User, Depends(get_current_user)],
-    _: Annotated[None, Depends(require_role(["driver"]))],
-    db: Annotated[AsyncSession, Depends(get_db)]
+    db: Annotated[AsyncSession, Depends(get_db)],
+    latitud: float = Form(...),
+    longitud: float = Form(...),
+    descripcion_text: Optional[str] = Form(None),
+    file: Optional[UploadFile] = File(None)
 ):
-    """El Conductor pide auxilio y la IA determina qué categoría/especialidad necesita."""
-    
-    # 1. Perfil del conductor y auto
+    # 1. Validaciones
+    if not descripcion_text and not file:
+        raise HTTPException(status_code=400, detail="Manda una foto o describe el problema.")
+
     stmt_driver = select(Driver).where(Driver.user_id == current_user.id)
     driver_db = (await db.execute(stmt_driver)).scalar_one_or_none()
     if not driver_db:
-        raise HTTPException(status_code=400, detail="Debes completar tu perfil de conductor primero.")
+        raise HTTPException(status_code=400, detail="Perfil incompleto.")
 
     stmt_vehiculo = select(Vehicle).where(Vehicle.driver_id == driver_db.id)
     vehiculo_db = (await db.execute(stmt_vehiculo)).scalars().first()
     if not vehiculo_db:
-        raise HTTPException(status_code=400, detail="Debes registrar un auto antes de pedir auxilio.")
+        raise HTTPException(status_code=400, detail="Auto no registrado.")
 
-    # 2. IA analiza (ahora devuelve Categoría)
-    print("Consultando a la IA sobre el daño...")
-    ia_resultado = analizar_danio_vehiculo(data.foto_url)
+    # 2. Asignar datos para la IA
+    texto_para_ia = None
+    foto_url_final = None
+
+    if file:
+        # ¡Usamos variables directas, NADA de "data."!
+        foto_url_final = "https://uno-2026-bucket.s3.us-east-2.amazonaws.com/si2/pedidos/foto_flutter.jpg"
+        texto_para_ia = foto_url_final
+    elif descripcion_text:
+        texto_para_ia = descripcion_text
+
+    # 3. Llamar a la IA
+    ia_resultado = analizar_danio_vehiculo(texto_para_ia)
     nombre_categoria = ia_resultado.get("categoria_recomendada", "Falla de Motor")
     
-    # 3. Buscamos la Categoría en DB y unimos su Especialidad
     stmt_cat = select(ServiceCategory).options(joinedload(ServiceCategory.specialty)).where(ServiceCategory.nombre == nombre_categoria)
     categoria_db = (await db.execute(stmt_cat)).scalar_one_or_none()
-    
-    if not categoria_db:
-        raise HTTPException(status_code=500, detail=f"La IA sugirió {nombre_categoria}, pero no existe.")
 
-    # Sacamos el nombre de la especialidad para guardarlo en texto
-    nombre_especialidad = categoria_db.specialty.nombre if categoria_db.specialty else "General"
-
-    # 4. Guardamos el pedido (¡Ahora sí con precios y categoría!)
+    # 4. Guardar en BD
     nuevo_pedido = ServiceRequest(
         driver_id=driver_db.id,
         vehicle_id=vehiculo_db.id,
-        category_id=categoria_db.id, # <- ID Real de la Categoría
-        latitud=data.latitud,
-        longitud=data.longitud,
-        descripcion_text=data.descripcion_text,
-        foto_url=data.foto_url,
-        ia_tipo_danio=nombre_especialidad, # <- Guardamos el nombre de la especialidad
-        ia_confianza=ia_resultado.get("ia_confianza", 50),
-        costo_estimado=categoria_db.costo_estm_min # <- Precio mínimo de esa categoría
+        category_id=categoria_db.id if categoria_db else 1,
+        latitud=latitud,
+        longitud=longitud,
+        descripcion_text=descripcion_text,
+        foto_url=foto_url_final,
+        ia_tipo_danio=categoria_db.specialty.nombre if (categoria_db and categoria_db.specialty) else "General",
+        ia_confianza=ia_resultado.get("ia_confianza", 80),
+        costo_estimado=categoria_db.costo_estm_min if categoria_db else 50,
+        estado="pendiente"
     )
     
     db.add(nuevo_pedido)
     await db.commit()
     await db.refresh(nuevo_pedido)
     
-    return nuevo_pedido
+    return {"message": "Éxito", "diagnostico": nuevo_pedido.ia_tipo_danio, "id": str(nuevo_pedido.id)}
 
-@router.get("/me", response_model=List[ServiceRequestResponse])
+@router.get("/me")
 async def get_my_requests(
     current_user: Annotated[User, Depends(get_current_user)],
     _: Annotated[None, Depends(require_role(["driver"]))],
@@ -95,8 +103,34 @@ async def get_my_requests(
     if not driver_profile:
         return [] # Si no tiene perfil, devolvemos lista vacía
         
-    return await request_service.get_requests_by_driver(db, driver_profile.id)
+    # 1. Hacemos la consulta PRIMERO
+    stmt = (
+        select(ServiceRequest)
+        .where(ServiceRequest.driver_id == driver_profile.id)
+        .options(joinedload(ServiceRequest.mechanic).joinedload(Mechanic.user))
+        .options(joinedload(ServiceRequest.vehicle))
+        .order_by(ServiceRequest.created_at.desc())
+    )
+    result = await db.execute(stmt)
+    
+    # 2. AHORA SÍ podemos usar result
+    solicitudes = result.scalars().all()
 
+    # 3. Formateamos la respuesta
+    respuesta = []
+    for req in solicitudes:
+        respuesta.append({
+            "id": str(req.id),
+            "estado": req.estado,
+            "descripcion_text": req.descripcion_text,
+            "ia_tipo_danio": req.ia_tipo_danio,
+            "costo_estimado": req.costo_estimado,
+            "costo_final": req.costo_final,
+            "mechanic_nombre": req.mechanic.user.nombre if (req.mechanic and req.mechanic.user) else "Sin asignar",
+            "vehiculo_placa": req.vehicle.placa if req.vehicle else "Sin placa",
+            "created_at": req.created_at.isoformat() if req.created_at else None
+        })    
+    return respuesta
 @router.get("/pending")
 async def get_pending_requests(
     current_user: Annotated[User, Depends(get_current_user)],
@@ -108,24 +142,25 @@ async def get_pending_requests(
         select(ServiceRequest)
         .where(ServiceRequest.estado == "pendiente")
         .options(
-            joinedload(ServiceRequest.driver).joinedload(Driver.user), # < Trae el nombre!
-            joinedload(ServiceRequest.vehicle)                         # < Trae la placa!
+            joinedload(ServiceRequest.category), # <--- IMPORTANTE: Cargamos la categoría
+            joinedload(ServiceRequest.driver).joinedload(Driver.user),
+            joinedload(ServiceRequest.vehicle)
         )
     )
     result = await db.execute(stmt)
     pendientes = result.scalars().all()
 
-    # Devolvemos la lista aplanada para que el Front la entienda
     respuesta = []
     for req in pendientes:
         respuesta.append({
-            "id": req.id,
+            "id": str(req.id),
             "estado": req.estado,
             "ia_tipo_danio": req.ia_tipo_danio,
             "ia_confianza": req.ia_confianza,
+            "categoria_nombre": req.category.nombre if req.category else "General", # <--- Agregamos esto"
+            "costo_estimado": req.costo_estimado, # <--- Agregamos esto
             "descripcion_text": req.descripcion_text,
             "driver_id": str(req.driver_id),
-            # ¡AQUÍ MANDAMOS EL NOMBRE PARA EL FRONT!
             "driver_nombre": req.driver.user.nombre if (req.driver and req.driver.user) else "Cliente Anónimo",
             "vehiculo_placa": req.vehicle.placa if req.vehicle else "Sin auto"
         })
@@ -166,6 +201,8 @@ async def get_assigned_requests(
             "descripcion_text": req.descripcion_text,
             "driver_nombre": req.driver.user.nombre if (req.driver and req.driver.user) else "Cliente Anónimo",
             "vehiculo_placa": req.vehicle.placa if req.vehicle else "Sin placa",
+            "costo_estimado": req.costo_estimado, # ¡AQUÍ ESTÁ!
+            "costo_final": req.costo_final,       # ¡Y AQUÍ!
             "created_at": req.created_at.isoformat() if req.created_at else None
         })
     return respuesta

@@ -7,6 +7,7 @@ from uuid import UUID
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, require_role
 from app.models.user import User
+from app.models.profiles import Mechanic
 from app.models.service_request import ServiceOffer, ServiceRequest
 from app.services.profile_service import get_mechanic_by_user
 from app.schemas.offers import OfferCreate, OfferResponse
@@ -38,8 +39,19 @@ async def create_offer(
     db.add(nueva_oferta)
     await db.commit()
     await db.refresh(nueva_oferta)
-    return nueva_oferta
-
+    
+    # Armamos la respuesta incluyendo el nombre y rating desde el perfil
+    return {
+        "id": nueva_oferta.id,
+        "request_id": nueva_oferta.request_id,
+        "mechanic_id": nueva_oferta.mechanic_id,
+        "precio_ofertado": nueva_oferta.precio_ofertado,
+        "tiempo_llegada_minutos": nueva_oferta.tiempo_llegada_minutos,
+        "estado": nueva_oferta.estado,
+        "created_at": nueva_oferta.created_at,
+        "mechanic_nombre": current_user.nombre,
+        "mechanic_avg_rating": mechanic_profile.avg_rating if mechanic_profile.avg_rating is not None else 0.0
+    }
 
 @router.get("/{request_id}/offers", response_model=List[OfferResponse])
 async def get_offers_for_request(
@@ -48,9 +60,36 @@ async def get_offers_for_request(
     db: Annotated[AsyncSession, Depends(get_db)]
 ):
     """El Conductor mira su app para ver todas las ofertas que le han llegado."""
-    stmt = select(ServiceOffer).where(ServiceOffer.request_id == request_id).where(ServiceOffer.estado == "pendiente")
+    
+    # Hacemos el JOIN asíncrono: Oferta -> Mecánico -> Usuario
+    stmt = (
+        select(ServiceOffer, Mechanic, User)
+        .join(Mechanic, ServiceOffer.mechanic_id == Mechanic.id)
+        .join(User, Mechanic.user_id == User.id)
+        .where(ServiceOffer.request_id == request_id)
+        .where(ServiceOffer.estado == "pendiente")
+    )
+    
     result = await db.execute(stmt)
-    return result.scalars().all()
+    rows = result.all()
+    
+    resultado_final = []
+    
+    for oferta, mecanico, usuario in rows:
+        oferta_dict = {
+            "id": oferta.id,
+            "request_id": oferta.request_id,
+            "mechanic_id": oferta.mechanic_id,
+            "precio_ofertado": oferta.precio_ofertado,
+            "tiempo_llegada_minutos": oferta.tiempo_llegada_minutos,
+            "estado": oferta.estado,
+            "created_at": oferta.created_at,
+            "mechanic_nombre": usuario.nombre, 
+            "mechanic_avg_rating": mecanico.avg_rating if mecanico.avg_rating is not None else 0.0  
+        }
+        resultado_final.append(oferta_dict)
+        
+    return resultado_final
 
 
 @router.post("/{request_id}/offers/{offer_id}/accept")
